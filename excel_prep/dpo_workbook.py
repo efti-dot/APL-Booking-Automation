@@ -5,6 +5,7 @@ import io
 import re
 from copy import copy
 from dataclasses import dataclass, field
+from datetime import date
 from decimal import Decimal
 from pathlib import Path
 
@@ -64,6 +65,25 @@ def load_and_dedupe(content: bytes, filename: str) -> DpoSheet:
     return DpoSheet(wb, header_row, po_col, pos, rows_before, len(duplicate_rows), len(total_rows))
 
 
+def drop_columns(sheet: DpoSheet, headers: tuple[str, ...]) -> list[str]:
+    ws = sheet.workbook.active
+    wanted = {_norm(h): h for h in headers}
+    found = {}
+    for c in range(1, ws.max_column + 1):
+        key = _norm(ws.cell(sheet.header_row, c).value)
+        if key in wanted and c != sheet.po_col:
+            found[c] = wanted[key]
+
+    widths = {c: ws.column_dimensions[get_column_letter(c)].width for c in range(1, ws.max_column + 1)}
+    for c in sorted(found, reverse=True):  # right to left
+        ws.delete_cols(c)
+    kept = [c for c in sorted(widths) if c not in found]
+    for new, old in enumerate(kept, start=1):
+        ws.column_dimensions[get_column_letter(new)].width = widths[old]
+    sheet.po_col -= sum(c < sheet.po_col for c in found)
+    return [h for h in headers if h not in found.values()]
+
+
 def _is_total_row(ws, r: int, has_po: bool) -> bool:
     if has_po:
         return False
@@ -77,7 +97,7 @@ def _is_total_row(ws, r: int, has_po: bool) -> bool:
 @dataclass
 class NewColumn:
     header: str
-    values: dict[str, Decimal | str | None]
+    values: dict[str, Decimal | str | date | None]
     number_format: str | None = None
     width: int = 16
     blank: bool = False
@@ -120,6 +140,9 @@ def _write_column(ws, sheet: DpoSheet, column: NewColumn) -> None:
         elif isinstance(value, Decimal):
             cell.value = float(value)
             cell.number_format = column.number_format or "General"
+        elif isinstance(value, date):
+            cell.value = value
+            cell.number_format = column.number_format or "DD/MM/YYYY"
         else:
             cell.value = value
 
