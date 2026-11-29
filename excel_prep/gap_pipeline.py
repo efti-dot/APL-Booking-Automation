@@ -1,14 +1,3 @@
-"""GAP: DPO List Beta + Total Amount + Buyer + Destination, in ONE browser with the
-user's saved login.
-
-  1. DPO Beta report → filter Latest Ship Cxl → Run → file   (infor_nexus/dpo_list.py)
-  2. Remove duplicate POs                                    (dpo_workbook.py)
-  3. In-progress orders → search each PO → Total Amount      (infor_nexus/order_amounts.py)
-  4. Global search → each PO's "Order" result → Buyer, Destination (infor_nexus/po_details.py)
-  5. Add the new columns → final .xlsx bytes                 (dpo_workbook.py)
-
-Nothing is written to the server's disk; the frontend sends the bytes to the user's PC.
-"""
 from __future__ import annotations
 
 from dataclasses import dataclass
@@ -17,7 +6,7 @@ from typing import Callable
 
 from core.browser import browser_session
 
-from .dpo_workbook import DpoExcelError, NewColumn, add_columns, load_and_dedupe
+from .dpo_workbook import DpoExcelError, NewColumn, add_columns, blank_column, load_and_dedupe
 from .infor_nexus.common import ReportError, SessionExpired, snap
 from .infor_nexus.config import CONFIG
 from .infor_nexus.dpo_list import download_dpo_report
@@ -28,7 +17,8 @@ __all__ = ["GapExcel", "PoResult", "ReportError", "SessionExpired", "build_gap_d
 
 Progress = Callable[[float, str], None]
 
-# Share of the progress bar for each stage
+EMPTY_COLUMNS = ("CARTON", "CBM", "GROSS WEIGHT", "transaction_number", "DATE CREATED")
+
 _AMOUNTS = (0.10, 0.55)
 _DETAILS = (0.55, 0.98)
 
@@ -56,6 +46,7 @@ class GapExcel:
     shown_to: str
     dpo_rows: int
     duplicates_removed: int
+    total_rows_removed: int
     rows: list[PoResult]
 
     @property
@@ -107,6 +98,7 @@ def build_gap_dpo_excel(storage_state: dict, date_from: date, date_to: date,
         NewColumn("Total Amount", {r.po: r.amount.amount for r in rows}, number_format="#,##0.00"),
         NewColumn("Buyer", {r.po: r.details.buyer for r in rows}, width=28),
         NewColumn("Destination", {r.po: r.details.destination for r in rows}, width=14),
+        *(blank_column(header) for header in EMPTY_COLUMNS),
     ])
     return GapExcel(
         filename=f"GAP_DPO_{date_from:%Y-%m-%d}_to_{date_to:%Y-%m-%d}.xlsx",
@@ -115,5 +107,6 @@ def build_gap_dpo_excel(storage_state: dict, date_from: date, date_to: date,
         shown_to=report.date_to,
         dpo_rows=sheet.rows_before,
         duplicates_removed=sheet.duplicates_removed,
+        total_rows_removed=sheet.total_rows_removed,
         rows=rows,
     )
