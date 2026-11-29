@@ -127,7 +127,7 @@ if done:
                     {
                         "PO": r.po,
                         "Total Amount": r.amount.raw or "—",
-                        "Buyer": r.details.buyer or "—",
+                        "CONSIGNEE": r.details.buyer or "—",
                         "Destination": r.details.destination or "—",
                         "Note": r.notes,
                     }

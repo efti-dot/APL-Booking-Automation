@@ -1,12 +1,12 @@
 from __future__ import annotations
 
 from dataclasses import dataclass
-from datetime import date
+from datetime import date, datetime
 from typing import Callable
 
 from core.browser import browser_session
 
-from .dpo_workbook import DpoExcelError, NewColumn, add_columns, blank_column, load_and_dedupe
+from .dpo_workbook import DpoExcelError, NewColumn, add_columns, blank_column, drop_columns, load_and_dedupe
 from .infor_nexus.common import ReportError, SessionExpired, snap
 from .infor_nexus.config import CONFIG
 from .infor_nexus.dpo_list import download_dpo_report
@@ -17,7 +17,12 @@ __all__ = ["GapExcel", "PoResult", "ReportError", "SessionExpired", "build_gap_d
 
 Progress = Callable[[float, str], None]
 
-EMPTY_COLUMNS = ("CARTON", "CBM", "GROSS WEIGHT", "transaction_number", "DATE CREATED")
+# drop those columns
+DROP_COLUMNS = ("Ship Qty", "Manufacturer Name")
+# rename buyer column
+BUYER_HEADER = "CONSIGNEE"
+EMPTY_COLUMNS = ("CARTON", "CBM", "GROSS WEIGHT", "transaction_number")
+DATE_CREATED_HEADER = "DATE CREATED"
 
 _AMOUNTS = (0.10, 0.55)
 _DETAILS = (0.55, 0.98)
@@ -47,6 +52,7 @@ class GapExcel:
     dpo_rows: int
     duplicates_removed: int
     total_rows_removed: int
+    columns_not_found: list[str]
     rows: list[PoResult]
 
     @property
@@ -94,11 +100,14 @@ def build_gap_dpo_excel(storage_state: dict, date_from: date, date_to: date,
 
     say(0.99, "Building the final Excel…")
     rows = [PoResult(po, amounts[po], details[po]) for po in sheet.pos]
+    not_found = drop_columns(sheet, DROP_COLUMNS)
+    created = datetime.now().date()
     content = add_columns(sheet, [
         NewColumn("Total Amount", {r.po: r.amount.amount for r in rows}, number_format="#,##0.00"),
-        NewColumn("Buyer", {r.po: r.details.buyer for r in rows}, width=28),
+        NewColumn(BUYER_HEADER, {r.po: r.details.buyer for r in rows}, width=28),
         NewColumn("Destination", {r.po: r.details.destination for r in rows}, width=14),
         *(blank_column(header) for header in EMPTY_COLUMNS),
+        NewColumn(DATE_CREATED_HEADER, {po: created for po in sheet.pos}, number_format="DD/MM/YYYY", width=14),
     ])
     return GapExcel(
         filename=f"GAP_DPO_{date_from:%Y-%m-%d}_to_{date_to:%Y-%m-%d}.xlsx",
@@ -108,5 +117,6 @@ def build_gap_dpo_excel(storage_state: dict, date_from: date, date_to: date,
         dpo_rows=sheet.rows_before,
         duplicates_removed=sheet.duplicates_removed,
         total_rows_removed=sheet.total_rows_removed,
+        columns_not_found=not_found,
         rows=rows,
     )
