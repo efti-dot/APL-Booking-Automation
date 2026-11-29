@@ -15,6 +15,8 @@ from openpyxl.utils import get_column_letter
 PO_HEADERS = ("DPO",)
 HEADER_SCAN_ROWS = 20
 MISSING_FILL = PatternFill("solid", fgColor="FFF2CC")  # light yellow = amount not found
+TOTAL_LABEL = re.compile(r"^\s*(grand|sub)?[\s-]*totals?\b", re.IGNORECASE)
+TOTAL_FORMULA = re.compile(r"^=\s*(SUM|SUBTOTAL|AGGREGATE)\s*\(", re.IGNORECASE)
 
 
 class DpoExcelError(Exception):
@@ -29,20 +31,24 @@ class DpoSheet:
     pos: list[str] = field(default_factory=list)  # unique PO
     rows_before: int = 0
     duplicates_removed: int = 0
+    total_rows_removed: int = 0
 
 
 def load_and_dedupe(content: bytes, filename: str) -> DpoSheet:
-    """Opens the DPO file and deletes every row whose PO already appeared above it."""
     wb = _open(content, filename)
     ws = wb.active
     header_row, po_col = _find_po_header(ws)
 
     seen: set[str] = set()
     duplicate_rows: list[int] = []
+    total_rows: list[int] = []
     pos: list[str] = []
     rows_before = 0
     for r in range(header_row + 1, ws.max_row + 1):
         po = po_text(ws.cell(r, po_col).value)
+        if _is_total_row(ws, r, has_po=bool(po) and not TOTAL_LABEL.match(po)):
+            total_rows.append(r)
+            continue
         if not po:
             continue
         rows_before += 1
@@ -52,10 +58,20 @@ def load_and_dedupe(content: bytes, filename: str) -> DpoSheet:
             seen.add(po)
             pos.append(po)
 
-    for r in reversed(duplicate_rows):
+    for r in sorted(duplicate_rows + total_rows, reverse=True):
         ws.delete_rows(r)
 
-    return DpoSheet(wb, header_row, po_col, pos, rows_before, len(duplicate_rows))
+    return DpoSheet(wb, header_row, po_col, pos, rows_before, len(duplicate_rows), len(total_rows))
+
+
+def _is_total_row(ws, r: int, has_po: bool) -> bool:
+    if has_po:
+        return False
+    for c in range(1, ws.max_column + 1):
+        value = ws.cell(r, c).value
+        if isinstance(value, str) and (TOTAL_LABEL.match(value) or TOTAL_FORMULA.match(value)):
+            return True
+    return False
 
 
 @dataclass
@@ -64,6 +80,12 @@ class NewColumn:
     values: dict[str, Decimal | str | None]
     number_format: str | None = None
     width: int = 16
+    blank: bool = False
+
+
+def blank_column(header: str, width: int = 16) -> NewColumn:
+    """An empty column for the user to fill in by hand (CARTON, CBM, …)."""
+    return NewColumn(header, {}, width=width, blank=True)
 
 
 def add_columns(sheet: DpoSheet, columns: list[NewColumn]) -> bytes:
@@ -83,6 +105,8 @@ def _write_column(ws, sheet: DpoSheet, column: NewColumn) -> None:
     for attr in ("font", "fill", "border", "alignment"):
         setattr(head, attr, copy(getattr(po_header, attr)))
     ws.column_dimensions[get_column_letter(col)].width = column.width
+    if column.blank:
+        return
 
     for r in range(sheet.header_row + 1, ws.max_row + 1):
         po = po_text(ws.cell(r, sheet.po_col).value)
