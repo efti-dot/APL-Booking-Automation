@@ -18,7 +18,8 @@ __all__ = ["GapExcel", "PoResult", "ReportError", "SessionExpired", "build_gap_d
 Progress = Callable[[float, str], None]
 
 # drop those columns
-DROP_COLUMNS = ("Ship Qty", "Manufacturer Name")
+DROP_COLUMNS = ("Ship Qty", "Manufacturer Name", "Order Quantity")
+ORDER_QTY_HEADER = "Order Quantity"
 # rename buyer column
 BUYER_HEADER = "CONSIGNEE"
 EMPTY_COLUMNS = ("CARTON", "CBM", "GROSS WEIGHT", "transaction_number")
@@ -40,7 +41,8 @@ class PoResult:
 
     @property
     def complete(self) -> bool:
-        return self.amount.amount is not None and bool(self.details.buyer and self.details.destination)
+        return (self.amount.amount is not None and self.amount.quantity is not None
+                and bool(self.details.buyer and self.details.destination))
 
 
 @dataclass
@@ -88,8 +90,9 @@ def build_gap_dpo_excel(storage_state: dict, date_from: date, date_to: date,
             sheet = load_and_dedupe(report.content, report.original_filename)
             if not sheet.pos:
                 raise ReportError("DPO List Beta has no POs for this date range.")
+            not_found = drop_columns(sheet, DROP_COLUMNS)
 
-            amounts = fetch_total_amounts(page, sheet.pos, stage(_AMOUNTS, "Total Amount"))
+            amounts = fetch_total_amounts(page, sheet.pos, stage(_AMOUNTS, "Total Amount & Order Quantity"))
             details = fetch_po_details(page, sheet.pos, stage(_DETAILS, "Buyer & Destination"))
         except (SessionExpired, ReportError):
             raise
@@ -100,9 +103,11 @@ def build_gap_dpo_excel(storage_state: dict, date_from: date, date_to: date,
 
     say(0.99, "Building the final Excel…")
     rows = [PoResult(po, amounts[po], details[po]) for po in sheet.pos]
-    not_found = drop_columns(sheet, DROP_COLUMNS)
     created = datetime.now().date()
+    quantities = {r.po: r.amount.quantity for r in rows}
+    whole = all(q is None or q == q.to_integral_value() for q in quantities.values())
     content = add_columns(sheet, [
+        NewColumn(ORDER_QTY_HEADER, quantities, number_format="#,##0" if whole else "#,##0.00"),
         NewColumn("Total Amount", {r.po: r.amount.amount for r in rows}, number_format="#,##0.00"),
         NewColumn(BUYER_HEADER, {r.po: r.details.buyer for r in rows}, width=28),
         NewColumn("Destination", {r.po: r.details.destination for r in rows}, width=14),

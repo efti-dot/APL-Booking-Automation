@@ -25,8 +25,7 @@ with mid:
     with st.form("gap_login", border=True):
         username = st.text_input("Infor Nexus ID", autocomplete="username")
         password = st.text_input("Password", type="password", autocomplete="current-password")
-        if has_default:
-            st.caption("Leave both fields empty to use the default account from `.env`.")
+        
         submitted = st.form_submit_button("Log in", type="primary", width="stretch")
 
     if submitted:

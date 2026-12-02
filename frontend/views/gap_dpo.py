@@ -112,7 +112,7 @@ if done:
             f"**{excel.filename}** was downloaded to this PC.\n\n"
             f"Latest Ship Cxl **{d_from:%d/%m/%Y} – {d_to:%d/%m/%Y}** · "
             f"{total} POs ({excel.duplicates_removed} duplicate rows removed) · "
-            f"Total Amount, Buyer and Destination found for **{complete} of {total}**.",
+            f"Order Quantity, Total Amount, Buyer and Destination found for **{complete} of {total}**.",
             icon="✅",
         )
         if excel.problems:
