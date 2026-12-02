@@ -15,6 +15,8 @@ class AmountLookup:
     amount: Decimal | None
     raw: str = ""
     note: str = ""
+    quantity: Decimal | None = None
+    quantity_raw: str = ""
 
 
 ProgressFn = Callable[[int, int, str], None]
@@ -59,11 +61,12 @@ def _lookup(page, po: str) -> AmountLookup:
         raise ReportError(f"Searched PO {po}, but the In-progress orders page didn't reload.", snap(page)) from exc
     _wait_for_search_page(page)
 
+    amount_header, qty_header = CONFIG["total_amount_header_text"], CONFIG["order_quantity_header_text"]
     table = page.evaluate(
         _READ_RESULTS_JS,
-        {"header": CONFIG["total_amount_header_text"], "cellClass": CONFIG["result_cell_class"]},
+        {"headers": [amount_header, qty_header], "cellClass": CONFIG["result_cell_class"]},
     )
-    rows, col = table["rows"], table["col"]
+    rows, col, qty_col = table["rows"], table["cols"][0], table["cols"][1]
     if not rows:
         return AmountLookup(po, None, note="PO not found in Infor Nexus")
     if col < 0:
@@ -80,10 +83,18 @@ def _lookup(page, po: str) -> AmountLookup:
 
     raw = matches[0].get(str(col), "")
     amount = parse_amount(raw)
-    note = "" if amount is not None else f"Total Amount '{raw}' is not a number"
+    notes = [] if amount is not None else [f"Total Amount '{raw}' is not a number"]
+
+    qty_raw = matches[0].get(str(qty_col), "") if qty_col >= 0 else ""
+    quantity = parse_amount(qty_raw)
+    if qty_col < 0:
+        notes.append(f"'{qty_header}' column not found")
+    elif quantity is None:
+        notes.append(f"Order Quantity '{qty_raw}' is not a number")
+
     if len(matches) > 1:
-        note = f"{len(matches)} rows for this PO; used the first. {note}".strip()
-    return AmountLookup(po, amount, raw, note)
+        notes.insert(0, f"{len(matches)} rows for this PO; used the first.")
+    return AmountLookup(po, amount, raw, " ".join(notes), quantity, qty_raw)
 
 
 def parse_amount(text: str) -> Decimal | None:
@@ -100,7 +111,7 @@ def parse_amount(text: str) -> Decimal | None:
     return -value if negative else value
 
 _READ_RESULTS_JS = """
-({header, cellClass}) => {
+({headers, cellClass}) => {
   const clean = s => s.replace(/\\u00a0/g, ' ').replace(/\\s+/g, ' ').trim();
   const isResultRow = r => [...r.cells].some(c => c.classList.contains(cellClass));
   const rowsOf = t => [...t.rows].filter(isResultRow).map(r => {
@@ -108,18 +119,33 @@ _READ_RESULTS_JS = """
     for (const c of r.cells) { out[i] = clean(c.textContent); i += c.colSpan || 1; }
     return out;
   });
-  const u = [...document.querySelectorAll('u')].find(e => clean(e.textContent) === header);
-  if (!u) {
-    const t = document.querySelector('td.' + cellClass)?.closest('table');
-    return {col: -1, rows: t ? rowsOf(t) : []};
+  // Text pieces of the page, one walk (fast even on a big page).
+  const texts = [];
+  const walk = document.createTreeWalker(document.body, NodeFilter.SHOW_TEXT);
+  for (let n = walk.nextNode(); n; n = walk.nextNode()) {
+    const t = clean(n.textContent);
+    if (t && headers.includes(t)) texts.push([t, n.parentElement]);
   }
-  let cell = u.closest('td,th');
-  while (cell && ![...cell.closest('table').rows].some(isResultRow)) {
-    cell = cell.parentElement.closest('td,th');
-  }
-  if (!cell) return {col: -1, rows: []};
-  let col = 0;
-  for (const c of cell.parentElement.cells) { if (c === cell) break; col += c.colSpan || 1; }
-  return {col, rows: rowsOf(cell.closest('table'))};
+  const headerCell = header => {
+    for (const [t, e] of texts) {
+      if (t !== header) continue;
+      let cell = e.closest('td,th');
+      while (cell && ![...cell.closest('table').rows].some(isResultRow)) {
+        cell = cell.parentElement.closest('td,th');
+      }
+      if (cell) return cell;
+    }
+    return null;
+  };
+  const cells = headers.map(headerCell);
+  const cols = cells.map(cell => {
+    if (!cell) return -1;
+    let col = 0;
+    for (const c of cell.parentElement.cells) { if (c === cell) break; col += c.colSpan || 1; }
+    return col;
+  });
+  const first = cells.find(Boolean);
+  const table = first ? first.closest('table') : document.querySelector('td.' + cellClass)?.closest('table');
+  return {cols, rows: table ? rowsOf(table) : []};
 }
 """

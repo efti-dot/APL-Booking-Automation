@@ -37,6 +37,8 @@ CONFIG = {
     "apply_button_selector": "input[type='button'][value='Apply']",
     "result_cell_class": "listtablecell",
     "total_amount_header_text": "Total Amount",
+    # <font class="listtableheadercell">Order Quantity</font> — same results table
+    "order_quantity_header_text": "Order Quantity",
     "order_search_timeout_ms": 60_000,
 
     # Buyer and Destination
