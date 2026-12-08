@@ -1,4 +1,3 @@
-"""Errors shared by every Infor Nexus stage."""
 from __future__ import annotations
 
 from .config import CONFIG
