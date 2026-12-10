@@ -6,7 +6,7 @@ from typing import Callable
 
 from core.browser import browser_session
 
-from .dpo_workbook import DpoExcelError, NewColumn, add_columns, blank_column, drop_columns, load_and_dedupe
+from .dpo_workbook import DpoExcelError, NewColumn, add_columns, blank_column, drop_columns, fill_customs_codes, load_and_dedupe
 from .infor_nexus.common import ReportError, SessionExpired, snap
 from .infor_nexus.config import CONFIG
 from .infor_nexus.dpo_list import download_dpo_report
@@ -55,6 +55,7 @@ class GapExcel:
     duplicates_removed: int
     total_rows_removed: int
     columns_not_found: list[str]
+    customs_filled: int
     rows: list[PoResult]
 
     @property
@@ -90,6 +91,7 @@ def build_gap_dpo_excel(storage_state: dict, date_from: date, date_to: date,
             sheet = load_and_dedupe(report.content, report.original_filename)
             if not sheet.pos:
                 raise ReportError("DPO List Beta has no POs for this date range.")
+            customs_filled = fill_customs_codes(sheet)
             not_found = drop_columns(sheet, DROP_COLUMNS)
 
             amounts = fetch_total_amounts(page, sheet.pos, stage(_AMOUNTS, "Total Amount & Order Quantity"))
@@ -123,5 +125,6 @@ def build_gap_dpo_excel(storage_state: dict, date_from: date, date_to: date,
         duplicates_removed=sheet.duplicates_removed,
         total_rows_removed=sheet.total_rows_removed,
         columns_not_found=not_found,
+        customs_filled=customs_filled,
         rows=rows,
     )
