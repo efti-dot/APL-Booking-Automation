@@ -3,6 +3,7 @@ from __future__ import annotations
 import csv
 import io
 import re
+from collections import Counter
 from copy import copy
 from dataclasses import dataclass, field
 from datetime import date
@@ -63,6 +64,48 @@ def load_and_dedupe(content: bytes, filename: str) -> DpoSheet:
         ws.delete_rows(r)
 
     return DpoSheet(wb, header_row, po_col, pos, rows_before, len(duplicate_rows), len(total_rows))
+
+
+# Destinations that share one customs code
+SHARED_CUSTOMS_CITIES = (
+    "GROVEPORT", "GALLATIN", "FISHKILL", "FRESNO", "PHOENIX", "LAREDO", "LONGVIEW",
+    "OHIO", "WEST CHESTER", "CHINO", "RANCHO", "FRENCH CAMP",
+)
+CUSTOMS_HEADER = "Customs Code"
+STYLE_HEADER = "Style#"
+CITY_HEADER = "DESTINATION CITY"
+
+
+def fill_customs_codes(sheet: DpoSheet) -> int:
+    ws = sheet.workbook.active
+    cols = {_norm(ws.cell(sheet.header_row, c).value): c for c in range(1, ws.max_column + 1)}
+    code_col, style_col, city_col = (cols.get(_norm(h)) for h in (CUSTOMS_HEADER, STYLE_HEADER, CITY_HEADER))
+    if not (code_col and style_col and city_col):
+        return 0
+
+    rows = [] 
+    codes: dict[str, Counter] = {}
+    for r in range(sheet.header_row + 1, ws.max_row + 1):
+        style = po_text(ws.cell(r, style_col).value)
+        if not style or not _is_shared_city(ws.cell(r, city_col).value):
+            continue
+        rows.append((r, style))
+        code = ws.cell(r, code_col).value
+        if po_text(code):
+            codes.setdefault(style, Counter())[code] += 1
+
+    filled = 0
+    for r, style in rows:
+        cell = ws.cell(r, code_col)
+        if not po_text(cell.value) and style in codes:
+            cell.value = codes[style].most_common(1)[0][0]
+            filled += 1
+    return filled
+
+
+def _is_shared_city(value) -> bool:
+    city = _norm(value).upper()
+    return any(city == c or city.startswith(c + " ") for c in SHARED_CUSTOMS_CITIES)
 
 
 def drop_columns(sheet: DpoSheet, headers: tuple[str, ...]) -> list[str]:
