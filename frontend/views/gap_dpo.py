@@ -92,10 +92,13 @@ with top_right:
         st.switch_page(PAGES["gap_login"])
 
 st.write("")
-_, mid, _ = st.columns([1, 1, 1])
-with mid:
-    if st.button("\n\nDownload DPO Beta Excel", key="dpo_download", type="primary"):
+_, left, right, _ = st.columns([1, 1, 1, 1])
+with left:
+    if st.button("Download DPO Beta Excel", key="dpo_download", type="primary", width="stretch"):
         date_range_dialog()
+with right:
+    if st.button("GAP Booking", key="gap_booking", type="primary", width="stretch"):
+        st.switch_page(PAGES["gap_booking"])
 
 done = st.session_state.get(RESULT_KEY)
 if done:

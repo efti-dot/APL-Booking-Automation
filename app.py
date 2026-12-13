@@ -7,6 +7,7 @@ pages = [
     st.Page("frontend/views/select_account.py", title="Select account"),
     st.Page("frontend/views/gap_login.py", title="GAP login", icon="👖"),
     st.Page("frontend/views/gap_dpo.py", title="GAP DPO List", icon="📄"),
+    st.Page("frontend/views/gap_booking.py", title="GAP Booking", icon="📦"),
 ]
 
 

@@ -13,6 +13,7 @@ PAGES = {
     "select": "frontend/views/select_account.py",
     "gap_login": "frontend/views/gap_login.py",
     "gap_dpo": "frontend/views/gap_dpo.py",
+    "gap_booking": "frontend/views/gap_booking.py",
 }
 
 _CSS = f"""
