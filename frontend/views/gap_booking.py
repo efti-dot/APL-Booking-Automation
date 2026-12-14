@@ -12,6 +12,8 @@ from openpyxl import load_workbook
 from frontend.auth import require_login
 from frontend.components import GAP_COLOR, PAGES, inject_css, page_header
 
+from excel_prep.tradeflow.hs_lookup import TradeflowError, fetch_hs_codes
+
 BOOKING_KEY = "gap_booking_excel"
 XLSX_MIME = "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
 HEADER_SCAN_ROWS = 20
