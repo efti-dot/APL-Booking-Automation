@@ -14,6 +14,7 @@ CONFIG = {
 }
 
 LOGIN_REQUIRED = ("login_url", "username_selector", "password_selector", "submit_selector")
+SEARCH_REQUIRED = ("search_box_selector", "hs_code_selector")
 
 
 def missing_settings(keys: tuple[str, ...]) -> list[str]:
