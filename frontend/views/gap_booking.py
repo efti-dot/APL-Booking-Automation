@@ -1,5 +1,7 @@
+import base64
 import html
 import io
+import zipfile
 from copy import copy
 from numbers import Integral
 from datetime import date, datetime
@@ -9,10 +11,9 @@ import pandas as pd
 import streamlit as st
 from openpyxl import load_workbook
 
+from excel_prep.tradeflow.hs_lookup import TradeflowError, fetch_hs_codes
 from frontend.auth import require_login
 from frontend.components import GAP_COLOR, PAGES, inject_css, page_header
-
-from excel_prep.tradeflow.hs_lookup import TradeflowError, fetch_hs_codes
 
 BOOKING_KEY = "gap_booking_excel"
 XLSX_MIME = "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
@@ -176,6 +177,69 @@ def apply_hs_codes(table: pd.DataFrame, rows: list[int], customs: str, style: st
     return table, filled
 
 
+def _thumbnail(shot: bytes | None) -> str | None:
+    if not shot:
+        return None
+    try:
+        from PIL import Image
+        img = Image.open(io.BytesIO(shot))
+        img = img.crop((0, 0, img.width, min(img.height, int(img.width * 0.75))))  # top of the page
+        img.thumbnail((240, 180))
+        out = io.BytesIO()
+        img.convert("RGB").save(out, "JPEG", quality=70)
+        return "data:image/jpeg;base64," + base64.b64encode(out.getvalue()).decode()
+    except Exception:
+        return None
+
+
+def _results_zip(lookups: list[dict]) -> bytes:
+    out = io.BytesIO()
+    with zipfile.ZipFile(out, "w", zipfile.ZIP_DEFLATED) as zf:
+        summary = []
+        for row in lookups:
+            style = "".join(ch for ch in row["Style#"] if ch.isalnum()) or "style"
+            summary.append(f"{row['Style#']}\t{row['HS Code']}\t{row['Note']}")
+            if row.get("shot"):
+                zf.writestr(f"{style}.jpg", row["shot"])
+            if row.get("html"):
+                zf.writestr(f"{style}.html", row["html"])
+        zf.writestr("results.txt", "Style#\tHS Code\tNote\n" + "\n".join(summary))
+    return out.getvalue()
+
+
+def show_hs_results(lookups: list[dict]) -> None:
+    st.caption("Click a row to see the Tradeflow page.")
+    event = st.dataframe(
+        [{k: row[k] for k in ("Style#", "HS Code", "Note", "Page")} for row in lookups],
+        hide_index=True,
+        width="stretch",
+        row_height=70,
+        column_config={
+            "Page": st.column_config.ImageColumn("Tradeflow page", width="small"),
+            "Note": st.column_config.TextColumn(width="large"),
+        },
+        on_select="rerun",
+        selection_mode="single-row",
+        key="hs_results_table",
+    )
+    st.download_button(
+        "Download troubleshooting file",
+        data=_results_zip(lookups),
+        file_name="tradeflow_results.zip",
+        mime="application/zip",
+        on_click="ignore",
+        icon=":material/bug_report:",
+        help="Screenshot + HTML of each Tradeflow result page. Send it to whoever maintains this app.",
+    )
+    picked = event.selection.rows
+    if picked:
+        row = lookups[picked[0]]
+        if row["shot"]:
+            st.image(row["shot"], caption=f"Tradeflow page for Style# {row['Style#']}")
+        else:
+            st.info("No screenshot was taken for this Style#.")
+
+
 @st.dialog("Get HS Code from Tradeflow")
 def get_hs_code_dialog(edited: pd.DataFrame, rows: list[int], customs: str, style: str,
                        sheet: str, header_row: int, sources: list[int]) -> None:
@@ -206,6 +270,17 @@ def get_hs_code_dialog(edited: pd.DataFrame, rows: list[int], customs: str, styl
         if exc.screenshot:
             with st.expander("What Tradeflow showed"):
                 st.image(exc.screenshot)
+        if exc.debug_zip:
+            st.download_button(
+                "Download troubleshooting file",
+                data=exc.debug_zip,
+                file_name="tradeflow_debug.zip",
+                mime="application/zip",
+                on_click="ignore",
+                icon=":material/bug_report:",
+                help="Screenshot + HTML of the Tradeflow page where it stopped. "
+                     "Send it to whoever maintains this app.",
+            )
         return
 
     codes = {s: r.hs_code for s, r in found.items() if r.hs_code}
@@ -217,7 +292,8 @@ def get_hs_code_dialog(edited: pd.DataFrame, rows: list[int], customs: str, styl
     st.session_state[HS_RESULT_KEY] = {
         "filled": filled,
         "rows": len(rows),
-        "lookups": [{"Style#": s, "HS Code": r.hs_code or "—", "Note": r.note} for s, r in found.items()],
+        "lookups": [{"Style#": s, "HS Code": r.hs_code or "—", "Note": r.note, "shot": r.screenshot, "html": r.page_html,
+                     "Page": _thumbnail(r.screenshot)} for s, r in found.items()],
     }
     st.rerun()  # closes the popup
 
@@ -367,7 +443,7 @@ if booking:
             st.success(f"Tradeflow: HS code filled for **{hs_result['filled']} of {hs_result['rows']}** "
                        "selected row(s) and saved. Click **Download** to get the file.")
             with st.expander(f"Tradeflow results ({len(hs_result['lookups'])} Style#)"):
-                st.dataframe(hs_result["lookups"], hide_index=True, width="stretch")
+                show_hs_results(hs_result["lookups"])
         if changed:
             st.info("You have unsaved changes — click **Save** to keep them.")
         elif st.session_state.pop("booking_saved", False):
